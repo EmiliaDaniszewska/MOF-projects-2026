@@ -1,0 +1,74 @@
+name: Validate datasets
+
+on:
+  pull_request:
+    paths:
+      - 'datasets/**'
+      - '.github/workflows/validate-datasets.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'datasets/**'
+      - '.github/workflows/validate-datasets.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-csv:
+    name: CSV — smiles and y
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check CSV columns
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import csv
+          import sys
+          from pathlib import Path
+          
+          errors = []
+          files = sorted(Path("datasets").rglob("*"))
+          files = [path for path in files if path.suffix.lower() == ".csv"]
+          
+          for path in files:
+              if path.is_symlink() or not path.is_file():
+                  errors.append(f"{str(path)!r}: wymagany zwykły plik CSV.")
+                  continue
+              try:
+                  with path.open(encoding="utf-8-sig", newline="") as stream:
+                      reader = csv.reader(stream, strict=True)
+                      header = next(reader, None)
+                      if header is None or len(header) != 2 or set(header) != {"smiles", "y"}:
+                          errors.append(
+                              f"{str(path)!r}: wymagane dokładnie dwie kolumny: "
+                              f"'smiles' i 'y'; otrzymano {header!r}."
+                          )
+                          continue
+                      for row in reader:
+                          if len(row) != 2:
+                              errors.append(
+                                  f"{str(path)!r}, wiersz {reader.line_num}: "
+                                  f"oczekiwano 2 pól, otrzymano {len(row)}."
+                              )
+                              break
+                      else:
+                          print(f"OK: {str(path)!r}")
+              except (OSError, UnicodeError, csv.Error) as exc:
+                  errors.append(f"{str(path)!r}: nie można odczytać CSV: {str(exc)!r}")
+          
+          if errors:
+              print("\nBłędy walidacji:")
+              for error in errors:
+                  print(f"- {error}")
+              sys.exit(1)
+          
+          print(f"Sprawdzono pliki CSV: {len(files)}.")
+          PY
